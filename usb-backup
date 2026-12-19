@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# USB Backup. No arguments opens the window; see `usbbackup/__main__.py` for the rest.
+cd "$(dirname "$(readlink -f "$0")")" && exec python3 -m usbbackup "$@"
