@@ -44,8 +44,9 @@ if mode == "setup":
     w(home / "Code" / "image-editor" / "src/module_3.py", 5000)
     os.utime(home / "Code" / "image-editor" / "src/module_3.py", (time.time()+30, time.time()+30))
     engine.Runner(s, "backup", "manual").run()
-    for i in range(3):
-        w(home / "Papers" / f"draft_{i}.pdf", 300000)
+    for i in range(6):
+        w(home / "Papers" / f"Thesis/chapter_{i+1}_draft.pdf", 900000)
+    w(home / "Code" / "usb-backup" / "usbbackup/app.py", 40000)
     sys.exit(0)
 
 import gi
@@ -55,43 +56,43 @@ from usbbackup import app as appmod
 appmod.APP_ID = "io.github.mnavas.UsbBackup.Demo"
 appmod.trigger.installed = lambda: True
 a = appmod.App()
+Gtk.Settings.get_default().set_property("gtk-enable-animations", False)
 a.set_application_id("io.github.mnavas.UsbBackup.Demo")
 out = S / "shots"; out.mkdir(exist_ok=True)
+SCALE = float(os.environ.get("SHOT_SCALE", "2"))
+
+
 def snap(name, w=None):
     w = w or a.win
     p = Gtk.WidgetPaintable.new(w); W, H = w.get_width(), w.get_height()
-    snap_ = Gtk.Snapshot(); p.snapshot(snap_, W, H)
+    snap_ = Gtk.Snapshot(); snap_.scale(SCALE, SCALE); p.snapshot(snap_, W, H)
     node = snap_.to_node()
     if node is None:
         raise RuntimeError("empty")
     r = w.get_native().get_renderer()
     if r is None:
         raise RuntimeError("empty")
-    tex = r.render_texture(node, Graphene.Rect().init(0, 0, W, H))
+    tex = r.render_texture(node, Graphene.Rect().init(0, 0, W * SCALE, H * SCALE))
     tex.save_to_png(str(out / f"{name}.png")); print("saved", name)
 steps = [
     (1.5, lambda: a.win.queue_draw()),
-    (0.8, lambda: snap("1-activity")),
     (0.1, lambda: a.win.stack.set_visible_child_name("folders")),
-    (0.3, lambda: list(a.win.fold_rows)[1].set_expanded(True)),
-    (1.2, lambda: snap("2-folders")),
+    (0.6, lambda: list(a.win.fold_rows)[1].set_expanded(True)),
+    (1.5, lambda: snap("folders")),
     (0.1, lambda: a.win.stack.set_visible_child_name("skip")),
-    (0.6, lambda: snap("3-skip")),
+    (1.0, lambda: snap("skipped")),
     (0.1, lambda: a.win.stack.set_visible_child_name("activity")),
-    (0.2, lambda: a.win.show_run(a.win._last_runs[0])),
-    (0.8, lambda: snap("4-details")),
+    (0.3, lambda: a.win.show_run(a.win._last_runs[-1])),
+    (1.2, lambda: snap("details")),
     (0.1, lambda: a.win.nav.pop()),
-    (0.1, lambda: a.win.preview("preview")),
-    (3.0, lambda: snap("5-preview")),
-    (0.1, lambda: a.win.nav.pop()),
-    (0.1, lambda: os.environ.__setitem__("USB_BACKUP_RSYNC_ARGS", "--bwlimit=150k")),
+    (0.6, lambda: globals().__setitem__("PD", appmod.Prefs(a.win)) or PD.present(a.win)),
+    (1.2, lambda: snap("settings", PD)),
+    (0.1, lambda: PD.close()),
+    (0.1, lambda: os.environ.__setitem__("USB_BACKUP_RSYNC_ARGS", "--bwlimit=400k")),
+    (0.5, lambda: a.win.backup_or_stop()),
+    (4.5, lambda: snap("activity")),
     (0.1, lambda: a.win.backup_or_stop()),
-    (2.5, lambda: snap("6-running")),
-    (0.1, lambda: a.win.backup_or_stop()),
-    (3.0, lambda: snap("7-done")),
-    (0.1, lambda: globals().__setitem__("PD", appmod.Prefs(a.win)) or PD.present(a.win)),
-    (1.0, lambda: snap("8-settings", PD)),
-    (0.2, lambda: a.quit()),
+    (2.0, lambda: a.quit()),
 ]
 def run(i=0, tries=0):
     if i >= len(steps): return

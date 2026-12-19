@@ -477,11 +477,9 @@ class Window(Adw.ApplicationWindow):
             n, i = p.get("folder_count", 0), p.get("folder_index", 0)
             self.prog_title.set_label(f"{verb} {p.get('folder', '')} · folder {i + 1} of {n}"
                                       if n else f"{verb}…")
-            pct = p.get("percent", 0) / 100
-            if pct > 0:
-                self.prog_bar.set_fraction(pct)
-            else:
-                self.prog_bar.pulse()
+            # whole backup: finished folders plus this folder's share
+            pct = min(1.0, p.get("percent", 0) / 100)
+            self.prog_bar.set_fraction(max(0.02, (i + pct) / n) if n else 0.0)
             self.prog_file.set_label(p.get("file") or "Comparing files…")
             el = time.time() - p.get("started", time.time())
             stats = [f"{p.get('files', 0)} files", drivemod.human(p.get("bytes", 0))]

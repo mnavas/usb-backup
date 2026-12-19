@@ -1,0 +1,801 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>USB Backup — keep folders backed up to a USB drive, by itself when you plug it in</title>
+  <meta name="description" content="A small GNOME app that backs up your folders to a USB drive the moment you plug it in, and shows exactly which files it copied. rsync underneath, careful with FAT32 drives. Free and open source." />
+  <meta property="og:title" content="USB Backup — back up on plug-in, see every file" />
+  <meta property="og:description" content="Plug in your USB drive and your folders are backed up. See what was copied, add folders, skip what can be rebuilt." />
+  <meta property="og:image" content="https://mnavas.github.io/usb-backup/assets/screenshots/activity.png" />
+  <link rel="icon" href="assets/io.github.mnavas.UsbBackup.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --accent:      #26A269;
+      --accent-br:   #57E389;
+      --accent-dk:   #1C7D50;
+      --accent-pale: #0B1F15;
+      --gray-50:     #16181D;
+      --gray-100:    #1C1F26;
+      --gray-200:    #272B34;
+      --gray-300:    #343945;
+      --gray-400:    #8A909C;
+      --gray-500:    #AEB4BE;
+      --gray-600:    #C7CCD4;
+      --gray-700:    #DDE1E7;
+      --gray-800:    #ECEEF1;
+      --gray-900:    #F7F8FA;
+      --bg:          #0C0E12;
+      --bg-soft:     #101319;
+      --white:       #FFFFFF;
+      --radius:      12px;
+    }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      color: var(--gray-700);
+      background: var(--bg);
+      line-height: 1.6;
+    }
+
+    /* ── NAV ── */
+    nav {
+      position: sticky; top: 0; z-index: 100;
+      background: rgba(12,14,18,0.9);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--gray-200);
+    }
+    .nav-inner {
+      padding: 0 2rem; height: 60px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .nav-brand {
+      display: flex; align-items: center; gap: 10px;
+      text-decoration: none; flex-shrink: 0;
+    }
+    .nav-brand span { font-size: 1.15rem; font-weight: 700; color: var(--accent-br); }
+    .nav-links { display: flex; align-items: center; gap: 2rem; }
+    .nav-links a {
+      text-decoration: none; font-size: 0.875rem; font-weight: 500;
+      color: var(--gray-500); transition: color 0.15s;
+    }
+    .nav-links a:hover { color: var(--gray-900); }
+
+    .nav-hamburger {
+      display: none; background: none; border: none; cursor: pointer;
+      padding: 6px; color: var(--gray-700);
+      flex-direction: column; gap: 5px; align-items: center; justify-content: center;
+    }
+    .nav-hamburger span {
+      display: block; width: 22px; height: 2px;
+      background: currentColor; border-radius: 2px;
+      transition: transform 0.2s, opacity 0.2s;
+    }
+    .nav-hamburger.open span:nth-child(1) { transform: translateY(7px) rotate(45deg); }
+    .nav-hamburger.open span:nth-child(2) { opacity: 0; }
+    .nav-hamburger.open span:nth-child(3) { transform: translateY(-7px) rotate(-45deg); }
+
+    .nav-mobile {
+      display: none; flex-direction: column;
+      background: var(--bg-soft); border-top: 1px solid var(--gray-200);
+      padding: 1rem 1.5rem 1.25rem; gap: 0;
+    }
+    .nav-mobile.open { display: flex; }
+    .nav-mobile a {
+      text-decoration: none; font-size: 0.95rem; font-weight: 500;
+      color: var(--gray-600); padding: 0.7rem 0;
+      border-bottom: 1px solid var(--gray-100); transition: color 0.15s;
+    }
+    .nav-mobile a:last-of-type { border-bottom: none; }
+    .nav-mobile a:hover { color: var(--accent-br); }
+    .nav-mobile .btn { margin-top: 0.75rem; justify-content: center; width: 100%; }
+
+    .btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 0.5rem 1.25rem; border-radius: 8px;
+      font-size: 0.875rem; font-weight: 600;
+      text-decoration: none; transition: all 0.15s; border: none; cursor: pointer;
+    }
+    .btn-primary { background: var(--accent); color: var(--white); }
+    .btn-primary:hover { background: var(--accent-dk); }
+    .btn-outline {
+      background: transparent; color: var(--gray-800);
+      border: 1.5px solid var(--gray-300);
+    }
+    .btn-outline:hover { border-color: var(--accent); color: var(--accent-br); }
+
+    /* ── HERO ── */
+    .hero {
+      background:
+        radial-gradient(900px 420px at 80% -10%, rgba(38,162,105,0.16), transparent 60%),
+        linear-gradient(180deg, var(--bg-soft) 0%, var(--bg) 60%);
+      padding: 5rem 2rem 4rem; text-align: center;
+    }
+    .hero-badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: var(--accent-pale); border: 1px solid #26A26955;
+      color: var(--accent-br); font-size: 0.8rem; font-weight: 600;
+      padding: 4px 12px; border-radius: 999px; margin-bottom: 1.5rem;
+    }
+    .hero h1 {
+      font-size: clamp(2rem, 5vw, 3.25rem); font-weight: 800; line-height: 1.15;
+      color: var(--gray-900); max-width: 780px; margin: 0 auto 1.25rem;
+    }
+    .hero h1 .highlight { color: var(--accent-br); }
+    .hero p {
+      font-size: 1.125rem; color: var(--gray-500);
+      max-width: 600px; margin: 0 auto 2.5rem;
+    }
+    .hero-actions { display: flex; gap: 1rem; justify-content: center; flex-wrap: wrap; }
+    .hero-actions .btn { padding: 0.75rem 1.75rem; font-size: 1rem; }
+    .hero-cmd {
+      margin: 2.25rem auto 0; max-width: 620px;
+      background: #06070A; border: 1px solid var(--gray-200);
+      border-radius: 10px; padding: 0.9rem 1.1rem;
+      font-family: 'JetBrains Mono', monospace; font-size: 0.85rem;
+      color: var(--gray-600); text-align: left; overflow-x: auto;
+    }
+    .hero-cmd .p { color: var(--accent-br); user-select: none; }
+    .hero-meta {
+      margin-top: 2.5rem; font-size: 0.8rem; color: var(--gray-400);
+      display: flex; justify-content: center; gap: 1.5rem; flex-wrap: wrap;
+    }
+
+    /* ── SECTION ── */
+    .section { padding: 5rem 2rem; }
+    .section-inner { max-width: 1100px; margin: 0 auto; }
+    .section-label {
+      font-size: 0.8rem; font-weight: 700; letter-spacing: 0.1em;
+      text-transform: uppercase; color: var(--accent-br); margin-bottom: 0.75rem;
+    }
+    .section-title {
+      font-size: clamp(1.5rem, 3vw, 2.25rem); font-weight: 800;
+      color: var(--gray-900); line-height: 1.2; margin-bottom: 1rem;
+    }
+    .section-sub { font-size: 1rem; color: var(--gray-500); max-width: 620px; }
+
+    /* ── PIPELINE / FEATURES ── */
+    .features { background: var(--bg-soft); }
+    .feature-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+      gap: 1.5rem; margin-top: 3rem;
+    }
+    .feature-card {
+      background: var(--gray-50); border: 1px solid var(--gray-200);
+      border-radius: var(--radius); padding: 1.75rem;
+      transition: box-shadow 0.2s, border-color 0.2s, transform 0.2s;
+    }
+    .feature-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+    .feature-icon {
+      width: 44px; height: 44px; border-radius: 10px;
+      background: var(--accent-pale); display: flex; align-items: center;
+      justify-content: center; font-size: 1.25rem; margin-bottom: 1rem;
+    }
+    .feature-card h3 { font-size: 1rem; font-weight: 700; margin-bottom: 0.5rem; color: var(--gray-900); }
+    .feature-card p { font-size: 0.9rem; color: var(--gray-500); line-height: 1.6; }
+
+    /* ── HOW IT WORKS ── */
+    .how { background: var(--bg); }
+    .how-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+      gap: 2rem; margin-top: 3rem;
+    }
+    .how-step { display: flex; gap: 1.25rem; }
+    .how-num {
+      width: 36px; height: 36px; border-radius: 50%;
+      background: var(--accent); color: var(--white);
+      font-weight: 700; font-size: 0.875rem;
+      display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .how-step h3 { font-size: 1rem; font-weight: 700; margin-bottom: 0.4rem; color: var(--gray-900); }
+    .how-step p { font-size: 0.9rem; color: var(--gray-500); line-height: 1.6; }
+
+    /* ── SPECS ── */
+    .specs { background: var(--bg-soft); }
+    .specs-table {
+      margin-top: 3rem; width: 100%; border-collapse: collapse;
+      background: rgba(255,255,255,0.02); border-radius: var(--radius); overflow: hidden;
+      border: 1px solid var(--gray-200);
+    }
+    .specs-table th, .specs-table td {
+      padding: 0.9rem 1.25rem; text-align: left; font-size: 0.9rem;
+      border-bottom: 1px solid var(--gray-200);
+    }
+    .specs-table th { color: var(--gray-400); font-weight: 600; }
+    .specs-table td { color: var(--gray-700); font-family: 'JetBrains Mono', monospace; }
+    .specs-table tr:last-child th, .specs-table tr:last-child td { border-bottom: none; }
+    .specs-note { margin-top: 1.5rem; color: var(--gray-400); font-size: 0.85rem; }
+
+    /* ── INSTALL ── */
+    .install { background: var(--bg); }
+    .steps {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 2rem; margin-top: 3rem;
+    }
+    .step { display: flex; gap: 1.25rem; }
+    .step-num {
+      width: 36px; height: 36px; border-radius: 50%;
+      background: var(--accent); color: var(--white);
+      font-weight: 700; font-size: 0.875rem;
+      display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .step h3 { font-size: 1rem; font-weight: 600; margin-bottom: 0.4rem; color: var(--gray-900); }
+    .step p { font-size: 0.875rem; color: var(--gray-500); line-height: 1.6; }
+    .code-block {
+      background: #06070A; border: 1px solid var(--gray-200);
+      border-radius: var(--radius); padding: 1.5rem 1.75rem;
+      margin-top: 2.5rem; overflow-x: auto;
+    }
+    .code-block pre {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.875rem; line-height: 1.7; color: #E6EDF3;
+    }
+    .code-block .cm { color: #7C828C; }
+    .code-block .k  { color: var(--accent-br); }
+
+    /* ── CONTRIBUTE ── */
+    .contribute { background: var(--bg-soft); }
+    .contribute-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 1.25rem; margin-top: 3rem;
+    }
+    .contribute-card {
+      background: var(--gray-50); border: 1px solid var(--gray-200);
+      border-radius: var(--radius); padding: 1.5rem;
+      transition: border-color 0.2s, transform 0.2s;
+    }
+    .contribute-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+    .contribute-card .icon { font-size: 1.75rem; margin-bottom: 0.75rem; }
+    .contribute-card h3 { font-size: 1rem; font-weight: 700; margin-bottom: 0.4rem; color: var(--gray-900); }
+    .contribute-card p { font-size: 0.875rem; color: var(--gray-500); line-height: 1.6; margin-bottom: 1rem; }
+    .contribute-card a {
+      font-size: 0.875rem; font-weight: 600; color: var(--accent-br); text-decoration: none;
+    }
+    .contribute-card a:hover { text-decoration: underline; }
+
+    /* ── SUPPORT ── */
+    .support { background: var(--bg); }
+    .support-inner {
+      display: grid; grid-template-columns: 1fr 1fr;
+      gap: 3rem; align-items: center; margin-top: 3rem;
+    }
+    @media (max-width: 768px) { .support-inner { grid-template-columns: 1fr; } }
+    .support-text h2 { font-size: clamp(1.4rem, 3vw, 2rem); font-weight: 800; line-height: 1.25; margin-bottom: 1rem; color: var(--gray-900); }
+    .support-text p { font-size: 0.95rem; color: var(--gray-500); line-height: 1.7; margin-bottom: 1rem; }
+    .donate-card {
+      background: var(--gray-50); border: 1.5px solid var(--gray-200);
+      border-radius: var(--radius); padding: 2rem;
+    }
+    .donate-card h3 { font-size: 1rem; font-weight: 700; margin-bottom: 1.25rem; color: var(--gray-900); }
+    .donate-options { display: flex; flex-direction: column; gap: 0.75rem; }
+    .donate-btn {
+      display: flex; align-items: center; gap: 12px;
+      padding: 0.875rem 1.25rem; border-radius: 10px; text-decoration: none;
+      font-size: 0.875rem; font-weight: 600; transition: opacity 0.15s;
+      border: none; cursor: pointer; color: var(--white);
+    }
+    .donate-btn:hover { opacity: 0.88; }
+    .donate-btn-github { background: #30363D; }
+    .donate-btn-paypal { background: #003087; }
+    .donate-btn-icon { font-size: 1.1rem; }
+    .donate-btn-text { display: flex; flex-direction: column; line-height: 1.2; text-align: left; }
+    .donate-btn-text small { font-size: 0.75rem; font-weight: 400; opacity: 0.75; }
+
+    .deuna-btn {
+      display: flex; align-items: center; gap: 0.75rem;
+      background: #1a1a2e; color: var(--white);
+      border: none; border-radius: 10px; padding: 0.75rem 1rem;
+      cursor: pointer; width: 100%; font-family: 'Inter', sans-serif;
+      font-size: 0.9rem; font-weight: 600; transition: opacity 0.15s;
+    }
+    .deuna-btn:hover { opacity: 0.85; }
+    .deuna-btn-icon { font-size: 1.2rem; flex-shrink: 0; }
+    .deuna-btn-text { display: flex; flex-direction: column; line-height: 1.2; text-align: left; }
+    .deuna-btn-text small { font-size: 0.75rem; font-weight: 400; opacity: 0.75; }
+
+    .modal-overlay {
+      display: none; position: fixed; inset: 0; z-index: 999;
+      background: rgba(0,0,0,0.75); align-items: center; justify-content: center;
+    }
+    .modal-overlay.open { display: flex; }
+    .modal-box {
+      background: var(--gray-100); border: 1px solid var(--gray-300);
+      border-radius: 20px;
+      padding: 2rem; max-width: 340px; width: 90%; text-align: center;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.5);
+    }
+    .modal-box h3 { font-size: 1.1rem; font-weight: 700; margin-bottom: 0.25rem; color: var(--gray-900); }
+    .modal-box p { font-size: 0.85rem; color: var(--gray-500); margin-bottom: 1rem; }
+    .modal-box img { width: 100%; max-width: 260px; border-radius: 12px; background:#fff; padding:8px; }
+    .modal-close {
+      display: block; margin: 1rem auto 0; padding: 0.5rem 1.5rem;
+      background: var(--gray-200); border: none; border-radius: 8px;
+      font-family: 'Inter', sans-serif; font-size: 0.875rem; font-weight: 600;
+      cursor: pointer; color: var(--gray-700);
+    }
+    .modal-close:hover { background: var(--gray-300); }
+
+    /* ── OPEN SOURCE ── */
+    .opensource { background: linear-gradient(135deg, var(--accent-dk), var(--accent)); }
+    .opensource .section-title { color: var(--white); }
+    .opensource .section-sub { color: rgba(255,255,255,0.92); max-width: 620px; margin: 0 auto; }
+    .license-badge {
+      display: inline-flex; align-items: center; gap: 8px;
+      background: rgba(255,255,255,0.2); border: 1px solid rgba(255,255,255,0.35);
+      color: var(--white); font-size: 0.8rem; font-weight: 600;
+      padding: 5px 14px; border-radius: 999px; margin-bottom: 1.5rem;
+    }
+    .opensource .btn-white {
+      background: var(--white); color: var(--accent-dk); font-weight: 700;
+      padding: 0.875rem 2rem; font-size: 1rem; border-radius: 8px;
+      text-decoration: none; display: inline-block; margin-top: 2rem;
+      transition: opacity 0.15s;
+    }
+    .opensource .btn-white:hover { opacity: 0.9; }
+
+    /* ── FOOTER ── */
+    footer {
+      background: #06070A; padding: 3rem 2rem; text-align: center;
+      border-top: 1px solid var(--gray-200);
+    }
+    footer .footer-brand {
+      display: flex; align-items: center; gap: 10px;
+      justify-content: center; margin-bottom: 1rem;
+    }
+    footer .footer-brand span { font-size: 1rem; font-weight: 700; color: var(--accent-br); }
+    footer p { font-size: 0.8rem; color: var(--gray-400); margin-top: 0.5rem; }
+    footer nav {
+      margin-top: 1.5rem; display: flex; gap: 1.5rem;
+      justify-content: center; flex-wrap: wrap;
+      background: none; border: none; position: static;
+    }
+    footer nav a { font-size: 0.8rem; color: var(--gray-400); text-decoration: none; }
+    footer nav a:hover { color: var(--white); }
+
+
+    /* ── APP SHOTS ── */
+    .hero-shot {
+      margin: 3.5rem auto 0; max-width: 760px;
+      border-radius: 18px; overflow: hidden;
+      border: 1px solid var(--gray-300);
+      box-shadow: 0 30px 80px rgba(0,0,0,0.6), 0 0 0 1px rgba(87,227,137,0.10);
+    }
+    .hero-shot img, .shot img { display: block; width: 100%; height: auto; }
+    .hero-caption {
+      margin-top: 1.1rem; font-size: 0.78rem; color: var(--gray-400);
+      font-family: 'JetBrains Mono', monospace; text-align: center;
+    }
+    .gallery { background: var(--bg); }
+    .shot-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+      gap: 2rem; margin-top: 3rem; align-items: start;
+    }
+    .shot { margin: 0; }
+    .shot .frame {
+      border-radius: 14px; overflow: hidden; border: 1px solid var(--gray-300);
+      box-shadow: 0 18px 50px rgba(0,0,0,0.5);
+    }
+    .shot figcaption { margin-top: 1rem; font-size: 0.9rem; color: var(--gray-500); }
+    .shot figcaption strong { color: var(--gray-900); display: block; margin-bottom: 0.2rem; }
+    .credit {
+      margin-top: 2rem; padding: 1.25rem 1.5rem; border-radius: var(--radius);
+      background: var(--accent-pale); border: 1px solid #26A26940;
+      font-size: 0.9rem; color: var(--gray-600);
+    }
+    .credit a, .specs-note a, .inline-link { color: var(--accent-br); text-decoration: none; }
+    .credit a:hover, .specs-note a:hover, .inline-link:hover { text-decoration: underline; }
+    code.c {
+      font-family: 'JetBrains Mono', monospace; font-size: 0.82em;
+      background: var(--gray-200); padding: 1px 5px; border-radius: 4px; color: var(--gray-800);
+    }
+    .help-table td:first-child { color: var(--gray-900); font-family: 'Inter', sans-serif; font-weight: 600; }
+    .help-table td { font-family: 'Inter', sans-serif !important; }
+
+    /* ── RESPONSIVE ── */
+    @media (max-width: 768px) {
+      .nav-inner { padding: 0 1.25rem; }
+      .nav-links { display: none; }
+      .nav-hamburger { display: flex; }
+      .hero { padding: 4rem 1.25rem 3rem; }
+      .section { padding: 3.5rem 1.25rem; }
+      .specs-table th, .specs-table td { padding: 0.7rem 0.9rem; font-size: 0.8rem; }
+    }
+      @media (max-width: 480px) { .shot-grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+
+<!-- NAV -->
+<nav>
+  <div class="nav-inner">
+    <a href="#" class="nav-brand">
+      <span>🟢 USB Backup</span>
+    </a>
+    <div class="nav-links">
+      <a href="#features">Features</a>
+      <a href="#app">The app</a>
+      <a href="#how">How it works</a>
+      <a href="#install">Install</a>
+      <a href="#support">Support</a>
+      <a href="https://mnavas.github.io/">Developer</a>
+      <a href="https://github.com/mnavas/usb-backup" target="_blank" class="btn btn-primary">GitHub</a>
+    </div>
+    <button class="nav-hamburger" id="nav-toggle" aria-label="Open menu" onclick="toggleNav()">
+      <span></span><span></span><span></span>
+    </button>
+  </div>
+  <div class="nav-mobile" id="nav-mobile">
+    <a href="#features" onclick="closeNav()">Features</a>
+    <a href="#app" onclick="closeNav()">The app</a>
+    <a href="#how" onclick="closeNav()">How it works</a>
+    <a href="#install" onclick="closeNav()">Install</a>
+    <a href="#support" onclick="closeNav()">Support</a>
+    <a href="https://mnavas.github.io/">Developer</a>
+    <a href="https://github.com/mnavas/usb-backup" target="_blank" class="btn btn-primary">GitHub</a>
+  </div>
+</nav>
+
+<!-- HERO -->
+<section class="hero">
+  <div class="hero-badge">💾 Open source · Linux · GTK4</div>
+  <h1>Plug in your USB drive. <span class="highlight">Your folders are backed up.</span></h1>
+  <p>USB Backup copies new and changed files to your drive the moment you plug it in, then tells you what it did — every file, folder by folder. No schedules to remember, no terminal.</p>
+  <div class="hero-actions">
+    <a href="https://github.com/mnavas/usb-backup" class="btn btn-primary">⬇ Get it on GitHub</a>
+    <a href="#app" class="btn btn-outline">See the app</a>
+  </div>
+
+  <div class="hero-cmd"><span class="p">$ </span>./install-desktop.sh</div>
+
+  <div class="hero-meta">
+    <span>🔌 Starts on plug-in</span>
+    <span>📋 Every file listed</span>
+    <span>🚫 Skips what can be rebuilt</span>
+    <span>🛡 Never deletes by default</span>
+    <span>💽 FAT32-aware</span>
+  </div>
+
+  <div class="hero-shot">
+    <img src="assets/screenshots/activity.png" width="1520" height="820"
+         alt="USB Backup backing up: the Lexar drive card with progress through folder 3 of 3, the current file, a Stop button, and the list of recent backups below" />
+  </div>
+  <div class="hero-caption">backing up · folder 3 of 3 · you can close the window</div>
+</section>
+
+<!-- FEATURES -->
+<section class="section features" id="features">
+  <div class="section-inner">
+    <div class="section-label">Features</div>
+    <h2 class="section-title">A backup you don't have to think about</h2>
+    <p class="section-sub">Everything a small backup tool should do, and nothing you have to babysit.</p>
+
+    <div class="feature-grid">
+
+      <div class="feature-card">
+        <div class="feature-icon">🔌</div>
+        <h3>Backs up when you plug in</h3>
+        <p>A tiny systemd user service watches for your drive. Plug it in and the backup starts in the background, with a notification when it begins and when it's done. Or have it just open the window.</p>
+      </div>
+
+      <div class="feature-card">
+        <div class="feature-icon">📋</div>
+        <h3>See exactly what was copied</h3>
+        <p>Every backup is in the Activity list. Open one to see each folder and every file: new, updated, removed, renamed or too big. Search and filter thousands of files instantly.</p>
+      </div>
+
+      <div class="feature-card">
+        <div class="feature-icon">🔍</div>
+        <h3>Check before you copy</h3>
+        <p>"Check what would change" lists what the next backup would copy without touching the drive. "Check the copy for damage" compares every file by content.</p>
+      </div>
+
+      <div class="feature-card">
+        <div class="feature-icon">📁</div>
+        <h3>Folders, your way</h3>
+        <p>Add folders with a button or by dropping them on the window. Turn one off for a while, skip a folder inside it, or stop backing it up — with Undo, and the copy stays on the drive.</p>
+      </div>
+
+      <div class="feature-card">
+        <div class="feature-icon">🚫</div>
+        <h3>Skips what can be rebuilt</h3>
+        <p>One switch each for Python environments, node_modules and build folders, caches and temp files — tens of thousands of tiny files your backup doesn't need. Add your own patterns too.</p>
+      </div>
+
+      <div class="feature-card">
+        <div class="feature-icon">🛡</div>
+        <h3>Safe by default</h3>
+        <p>Files you delete on the computer stay on the drive unless you choose mirroring — and mirroring never empties a copy because a folder looks empty. One backup at a time, always.</p>
+      </div>
+
+      <div class="feature-card">
+        <div class="feature-icon">💽</div>
+        <h3>Made for real USB sticks</h3>
+        <p>FAT32 keeps time to 2 seconds, has no permissions, can't hold files over 4 GB or names with : ? * | &lt; &gt; ". USB Backup handles all of it: no needless re-copies, big files listed, odd names copied under a safe name.</p>
+      </div>
+
+      <div class="feature-card">
+        <div class="feature-icon">🪟</div>
+        <h3>Close the window anytime</h3>
+        <p>Backups run as their own process. Close the window, reopen it later, and it picks up the live progress — or Stop it; what's copied so far stays.</p>
+      </div>
+
+      <div class="feature-card">
+        <div class="feature-icon">⌨️</div>
+        <h3>Keyboard and command line</h3>
+        <p>Ctrl+B backs up or stops, Ctrl+P previews, Ctrl+O adds a folder. <code class="c">usb-backup run</code>, <code class="c">preview</code>, <code class="c">verify</code> and <code class="c">stop</code> work from a terminal or a script.</p>
+      </div>
+
+    </div>
+  </div>
+</section>
+
+<!-- APP GALLERY -->
+<section class="section gallery" id="app">
+  <div class="section-inner">
+    <div class="section-label">The app</div>
+    <h2 class="section-title">Three tabs and a drive card</h2>
+    <p class="section-sub">A native GNOME app (GTK4 + libadwaita). The drive card on top always shows whether the drive is plugged in, how much space is left and when you last backed up.</p>
+
+    <div class="shot-grid">
+      <figure class="shot">
+        <div class="frame"><img src="assets/screenshots/details.png" width="1520" height="1536" loading="lazy" alt="Backup details: folders with file counts, a search box, filter chips and the list of copied files with NEW labels" /></div>
+        <figcaption><strong>Every file, every backup</strong>Folders with counts, then each file with what happened to it. Filter by new, updated, removed, renamed or skipped.</figcaption>
+      </figure>
+      <figure class="shot">
+        <div class="frame"><img src="assets/screenshots/folders.png" width="1520" height="1010" loading="lazy" alt="Folders tab: Arduino, Code and Papers with switches; Code expanded showing a skipped quizbuilder folder, Skip a folder inside and Stop backing up" /></div>
+        <figcaption><strong>Folders</strong>Where each folder goes on the drive and when it was last copied. Skip a folder inside, or turn one off.</figcaption>
+      </figure>
+      <figure class="shot">
+        <div class="frame"><img src="assets/screenshots/skipped.png" width="1520" height="1536" loading="lazy" alt="Skipped tab: switches for Python environments, JavaScript dependencies, caches and temp files; a box to add patterns; a note on FAT32 limits" /></div>
+        <figcaption><strong>Skipped</strong>Presets for things that can be rebuilt, your own patterns, and the drive's limits in plain words.</figcaption>
+      </figure>
+      <figure class="shot">
+        <div class="frame"><img src="assets/screenshots/settings.png" width="1520" height="1536" loading="lazy" alt="Settings: drive, start when plugged in, what to do when plugged in, notifications, and whether deleted files are kept on the drive" /></div>
+        <figcaption><strong>Settings</strong>Which drive, what happens when it's plugged in, notifications, and keep-or-mirror for deleted files.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<!-- HOW IT WORKS -->
+<section class="section how" id="how">
+  <div class="section-inner">
+    <div class="section-label">How it works</div>
+    <h2 class="section-title">From plug-in to "Backup finished"</h2>
+    <p class="section-sub">Plain rsync doing the copying, with a small Python app around it.</p>
+
+    <div class="how-grid">
+      <div class="how-step">
+        <div class="how-num">1</div>
+        <div>
+          <h3>Plug in</h3>
+          <p>Your desktop mounts the drive. A systemd <em>user</em> path unit notices it by its label — no root, no udev rules.</p>
+        </div>
+      </div>
+      <div class="how-step">
+        <div class="how-num">2</div>
+        <div>
+          <h3>Copy what changed</h3>
+          <p>rsync goes folder by folder, copying only new and changed files, skipping what you told it to skip.</p>
+        </div>
+      </div>
+      <div class="how-step">
+        <div class="how-num">3</div>
+        <div>
+          <h3>Write it down</h3>
+          <p>Each file is recorded as it's copied, so the history shows exactly what happened — even if the backup was stopped.</p>
+        </div>
+      </div>
+      <div class="how-step">
+        <div class="how-num">4</div>
+        <div>
+          <h3>Tell you</h3>
+          <p>"Backup finished · copied 129 files (6.9 MB) to Lexar." Click the notification to see them.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- SPECS -->
+<section class="section specs" id="specs">
+  <div class="section-inner">
+    <div class="section-label">What it handles</div>
+    <h2 class="section-title">Under the hood</h2>
+    <p class="section-sub">Small and boring on purpose: your files, rsync, and a few JSON files.</p>
+
+    <table class="specs-table">
+      <tr><th>Concern</th><th>What it does</th></tr>
+      <tr><td>Copying</td><td>rsync, folder by folder · only new and changed files</td></tr>
+      <tr><td>Deleted files</td><td>kept on the drive (default) or mirrored, with a safety guard</td></tr>
+      <tr><td>Drive</td><td>found by its label, whichever port · FAT32, exFAT, NTFS, ext4</td></tr>
+      <tr><td>FAT32</td><td>2-second timestamps · files over 4 GB listed · : ? * | &lt; &gt; " names copied under a safe name</td></tr>
+      <tr><td>Start on plug-in</td><td>systemd --user path unit · no root needed</td></tr>
+      <tr><td>History</td><td>one JSON file per backup with every file · rsync logs alongside</td></tr>
+      <tr><td>Desktop</td><td>GNOME · GTK4 + libadwaita · Python 3 · notifications</td></tr>
+    </table>
+  </div>
+</section>
+
+<!-- INSTALL -->
+<section class="section install" id="install">
+  <div class="section-inner">
+    <div class="section-label">Installation</div>
+    <h2 class="section-title">Up and running on Ubuntu</h2>
+    <p class="section-sub">rsync and Python 3 with GTK4/libadwaita — already there on most Ubuntu desktops.</p>
+
+    <div class="steps">
+      <div class="step">
+        <div class="step-num">1</div>
+        <div>
+          <h3>Get the code</h3>
+          <p>Clone the repository anywhere you like.</p>
+        </div>
+      </div>
+      <div class="step">
+        <div class="step-num">2</div>
+        <div>
+          <h3>Install</h3>
+          <p><code class="c">./install-desktop.sh</code> adds the app to your grid and the plug-in trigger for your user.</p>
+        </div>
+      </div>
+      <div class="step">
+        <div class="step-num">3</div>
+        <div>
+          <h3>Pick your drive and folders</h3>
+          <p>Open USB Backup, choose the drive in Settings and add folders. Next time you plug it in, it backs up by itself.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="code-block">
+      <pre><span class="cm"># Tools (usually already installed on Ubuntu)</span>
+sudo apt install rsync python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 libnotify-bin
+
+<span class="cm"># Get it and install it for your user</span>
+git clone https://github.com/mnavas/usb-backup.git
+cd usb-backup
+./install-desktop.sh
+
+<span class="cm"># Or from a terminal</span>
+<span class="k">./usb-backup run</span></pre>
+    </div>
+
+    <p style="margin-top:2rem;color:var(--gray-500);font-size:0.875rem;">
+      <code class="c">./install-desktop.sh --remove</code> takes it away again; your backups, settings and history stay.
+      Everything else is in the <a class="inline-link" href="https://github.com/mnavas/usb-backup#readme">README</a>.
+    </p>
+  </div>
+</section>
+
+<!-- CONTRIBUTE -->
+<section class="section contribute" id="contribute">
+  <div class="section-inner">
+    <div class="section-label">Contribute</div>
+    <h2 class="section-title">Help make it better</h2>
+    <p class="section-sub">USB Backup is open source and welcomes contributions of any size.</p>
+
+    <div class="contribute-grid">
+      <div class="contribute-card">
+        <div class="icon">🐛</div>
+        <h3>Report a bug</h3>
+        <p>A backup that didn't start or a file that wasn't copied? Open an issue with your drive's filesystem and the log from <code class="c">~/.local/share/usb-backup/logs</code>.</p>
+        <a href="https://github.com/mnavas/usb-backup/issues" target="_blank">Open an issue →</a>
+      </div>
+      <div class="contribute-card">
+        <div class="icon">💡</div>
+        <h3>Suggest a feature</h3>
+        <p>Several drives, restoring files, other desktops? Open a feature request and describe what you'd like.</p>
+        <a href="https://github.com/mnavas/usb-backup/issues" target="_blank">Request a feature →</a>
+      </div>
+      <div class="contribute-card">
+        <div class="icon">🔧</div>
+        <h3>Submit a pull request</h3>
+        <p>Fork, branch and send a PR. The tests use a plain folder as the drive, so no USB stick is needed.</p>
+        <a href="https://github.com/mnavas/usb-backup/fork" target="_blank">Fork on GitHub →</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- SUPPORT -->
+<section class="section support" id="support">
+  <div class="section-inner">
+    <div class="section-label">Support the project</div>
+    <div class="support-inner">
+      <div class="support-text">
+        <h2>Backups that actually happen</h2>
+        <p>USB Backup is built and maintained as a side project, because the best backup is the one that runs without you remembering. It's free and open source.</p>
+        <p>If it saved your work one day, consider chipping in. Every bit helps keep it maintained and improving.</p>
+        <p style="font-size:0.85rem;color:var(--gray-400);">All contributions go directly to the developer. No company, no VC behind this.</p>
+      </div>
+      <div class="donate-card">
+        <h3>Choose how to support</h3>
+        <div class="donate-options">
+
+          <a href="https://github.com/sponsors/mnavas" target="_blank" class="donate-btn donate-btn-github">
+            <span class="donate-btn-icon">♥</span>
+            <span class="donate-btn-text">
+              GitHub Sponsors
+              <small>Monthly or one-time via GitHub</small>
+            </span>
+          </a>
+
+          <a href="https://paypal.me/warionv" target="_blank" class="donate-btn donate-btn-paypal">
+            <span class="donate-btn-icon">💳</span>
+            <span class="donate-btn-text">
+              PayPal
+              <small>paypal.me/warionv</small>
+            </span>
+          </a>
+
+          <button class="deuna-btn" onclick="document.getElementById('deuna-modal').classList.add('open')">
+            <span class="deuna-btn-icon">📱</span>
+            <span class="deuna-btn-text">
+              De Una · Banco Pichincha
+              <small>Pago con QR — Ecuador</small>
+            </span>
+          </button>
+
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- OPEN SOURCE -->
+<section class="section opensource" id="opensource">
+  <div class="section-inner" style="text-align:center;">
+    <div class="license-badge">📄 MIT License</div>
+    <h2 class="section-title">Free and open source</h2>
+    <p class="section-sub">USB Backup is free to use, fork and modify. No telemetry, no accounts, no cloud — your files go from your computer to your drive and nowhere else.</p>
+    <a href="https://github.com/mnavas/usb-backup" class="btn-white">View on GitHub →</a>
+  </div>
+</section>
+
+<!-- FOOTER -->
+<footer>
+  <div class="footer-brand">
+    <span>🟢 USB Backup</span>
+  </div>
+  <p>Keep folders backed up to a USB drive, by itself when you plug it in</p>
+  <nav>
+    <a href="https://github.com/mnavas/usb-backup">GitHub</a>
+    <a href="https://github.com/mnavas/usb-backup#readme">README</a>
+    <a href="#install">Install</a>
+    <a href="#contribute">Contribute</a>
+    <a href="#support">Support</a>
+    <a href="https://github.com/mnavas/usb-backup/issues">Issues</a>
+  </nav>
+</footer>
+
+<!-- DE UNA QR MODAL -->
+<div class="modal-overlay" id="deuna-modal" onclick="if(event.target===this)this.classList.remove('open')">
+  <div class="modal-box">
+    <h3>De Una · Banco Pichincha</h3>
+    <p>Escanea el QR con tu app bancaria para enviar tu aporte.<br>¡Muchas gracias!</p>
+    <img src="assets/deuna-qr.png" alt="QR De Una — Banco Pichincha" />
+    <button class="modal-close" onclick="document.getElementById('deuna-modal').classList.remove('open')">Cerrar</button>
+  </div>
+</div>
+
+<script>
+function toggleNav() {
+  document.getElementById('nav-toggle').classList.toggle('open');
+  document.getElementById('nav-mobile').classList.toggle('open');
+}
+function closeNav() {
+  document.getElementById('nav-toggle').classList.remove('open');
+  document.getElementById('nav-mobile').classList.remove('open');
+}
+</script>
+
+</body>
+</html>

@@ -2,6 +2,7 @@
 
 Keeps folders backed up to a USB drive, by itself when you plug the drive in.
 A small GNOME app around `rsync`, made for slow FAT32 flash drives.
+**Website:** https://mnavas.github.io/usb-backup/
 
 ![USB Backup](assets/screenshots/activity.png)
 
