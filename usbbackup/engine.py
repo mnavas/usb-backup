@@ -70,6 +70,7 @@ class Run:
     folders: list[FolderResult] = field(default_factory=list)
     files: list[dict] = field(default_factory=list)    # {f, p, s, k}
     truncated: bool = False
+    drive_id: str = ""
 
     @property
     def totals(self) -> dict:
@@ -163,7 +164,7 @@ class Runner:
         self._last_write = 0.0
         self.progress = {"pid": os.getpid(), "kind": kind, "folder": "", "folder_index": 0,
                          "folder_count": 0, "percent": 0, "file": "", "files": 0, "bytes": 0,
-                         "speed": "", "started": time.time(), "drive": settings.drive_label}
+                         "speed": "", "started": time.time(), "drive": settings.display_name}
 
     # --------------------------------------------------------------- locking
     def _acquire(self) -> None:
@@ -213,15 +214,22 @@ class Runner:
             self._release()
 
     def _run(self) -> Run:
-        d = drivemod.find(self.s.drive_label)
+        d = drivemod.find_linked(self.s)
+        if d:
+            drivemod.adopt(self.s, d)
         rid = datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3] + f"-{self.kind}"
-        run = Run(rid, self.kind, self.trigger, self.s.mode, self.s.drive_label,
+        run = Run(rid, self.kind, self.trigger, self.s.mode, self.s.display_name,
                   str(d.mount) if d else "", time.time())
+        run.drive_id = self.s.drive_id
         folders = [f for f in self.s.folders if f.enabled]
         run.folders = [FolderResult(f.name, f.dest, f.path) for f in folders]
         self.progress.update(run_id=rid, folder_count=len(folders))
+        if not self.s.linked:
+            run.status, run.message = "failed", "No backup drive chosen yet"
+            run.finished = time.time()
+            return run
         if not d:
-            run.status, run.message = "failed", f"The drive “{self.s.drive_label}” isn't plugged in"
+            run.status, run.message = "failed", f"{self.s.display_name} isn't plugged in"
             run.finished = time.time()
             if self.kind == "backup":
                 run.save()
@@ -247,7 +255,7 @@ class Runner:
                 if any("No space left" in e for e in res.errors):
                     run.message = "The drive is full"
                     break
-                if not drivemod.find(self.s.drive_label):
+                if not drivemod.find_linked(self.s):
                     run.message = "The drive was unplugged"
                     break
         finally:
@@ -269,6 +277,9 @@ class Runner:
             run.save()
             prune_history()
         return run
+
+    def dest_root(self, d: drivemod.Drive) -> Path:
+        return d.mount / self.s.base if self.s.base else d.mount
 
     # ------------------------------------------------------------ one folder
     def _rsync_cmd(self, f: config.Folder, d: drivemod.Drive, dst: Path) -> list[str]:
@@ -297,7 +308,7 @@ class Runner:
     def _do_folder(self, f: config.Folder, res: FolderResult, d: drivemod.Drive, run: Run,
                    log) -> None:
         src = Path(f.path)
-        dst = d.mount / f.dest
+        dst = self.dest_root(d) / f.dest
         if not src.is_dir():
             res.status = "missing"
             res.errors.append(f"{f.path} doesn't exist on this computer")
@@ -310,7 +321,7 @@ class Runner:
         res.status = "running"
         if self.kind == "backup":
             try:
-                dst.mkdir(parents=True, exist_ok=True)
+                dst.mkdir(parents=True, exist_ok=True)   # (and the base folder above it)
             except OSError as e:
                 res.status = "failed"
                 res.errors.append(f"Can't write to the drive: {e.strerror}")
@@ -439,7 +450,7 @@ class Runner:
             if any(n in "/" + rel for n in NEVER) or _excluded(rel, excl):
                 continue
             safe = rel.translate(str.maketrans(ILLEGAL_FAT, "-" * len(ILLEGAL_FAT)))
-            target = d.mount / f.dest / safe
+            target = self.dest_root(d) / f.dest / safe
             size = _size(p)
             try:
                 if target.exists() and abs(target.stat().st_mtime - os.stat(p).st_mtime) <= 2 \

@@ -200,3 +200,72 @@ def test_settings_round_trip_and_unique_drive_names():
     t = config.Settings.load()
     assert [f.dest for f in t.folders] == ["Code", "Code-2"]
     assert t.folder_for(SRC / "y" / "Code" / "deep" / "file").dest == "Code-2"
+
+
+# ------------------------------------------------------------- linking drives
+def test_old_name_only_setup_is_upgraded_to_a_link():
+    docs = SRC / "Docs"
+    write(docs / "a.txt")
+    s = settings(docs)                               # drive_label="Lexar", no id
+    assert not s.drive_id
+    run(s)
+    assert s.drive_id and (DRIVE / ".usb-backup.json").exists()
+    assert (DRIVE / "Docs" / "a.txt").exists()       # old layout kept: top level
+
+
+def test_linked_drive_is_found_by_its_marker_not_its_name(monkeypatch):
+    from usbbackup import drive
+    other = TMP / "Other"
+    subprocess.run(["rm", "-rf", str(other)])
+    other.mkdir()
+    monkeypatch.delenv("USB_BACKUP_FAKE_MOUNT")
+    monkeypatch.setenv("USB_BACKUP_FAKE_MOUNTS", f"{DRIVE},{other}")
+    docs = SRC / "Docs"
+    write(docs / "a.txt")
+    s = config.Settings(folders=[])
+    s.add_folder(str(docs))
+    target = [d for d in drive.list_usb() if d.mount == other][0]
+    assert drive.link(s, target, base=drive.default_base()) == ""
+    assert drive.find_linked(s).mount == other
+    s.drive_label = "drive"                          # same name as the other stick
+    assert drive.find_linked(s).mount == other
+    r = run(s)
+    assert r.status == "done"
+    assert (other / drive.default_base() / "Docs" / "a.txt").exists()
+    assert not (DRIVE / "Docs").exists()
+
+
+def test_forget_and_relink_keeps_the_same_id():
+    from usbbackup import drive
+    s = config.Settings(folders=[])
+    d = drive.list_usb()[0]
+    drive.link(s, d)
+    first = s.drive_id
+    drive.unlink(s)
+    assert not s.linked and drive.find_linked(s) is None
+    r = run(s)
+    assert r.status == "failed" and "No backup drive" in r.message
+    drive.link(s, drive.list_usb()[0])
+    assert s.drive_id == first                       # same drive, same backups
+
+
+def test_plug_in_backs_up_once_per_plug(monkeypatch):
+    from usbbackup import drive, trigger
+    docs = SRC / "Docs"
+    write(docs / "a.txt")
+    s = settings(docs, notify=False)
+    drive.link(s, drive.list_usb()[0])
+    monkeypatch.setattr(trigger, "old_script_running", lambda: False)
+    monkeypatch.setattr(drive, "mount_id", lambda p: "mount-1")
+    (config.STATE_DIR / "last-plug.json").unlink(missing_ok=True)
+    trigger.plugged()
+    trigger.plugged()                                # e.g. another stick plugged in later
+    assert [h["trigger"] for h in engine.history()] == ["plug"]
+    monkeypatch.setattr(drive, "mount_id", lambda p: "mount-2")   # unplugged and back
+    trigger.plugged()
+    assert len(engine.history()) == 2
+
+
+def test_new_user_starts_with_nothing():
+    s = config.Settings.first_run()
+    assert not s.linked and s.folders == []

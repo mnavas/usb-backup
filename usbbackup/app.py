@@ -142,7 +142,8 @@ class Window(Adw.ApplicationWindow):
         self.nav = Adw.NavigationView()
         self.toasts.set_child(self.nav)
         self.set_content(self.toasts)
-        self.nav.add(self._build_main())
+        self.main_page = self._build_main()
+        self.nav.add(self.main_page)
 
         drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
         drop.connect("drop", self._on_drop)
@@ -154,6 +155,8 @@ class Window(Adw.ApplicationWindow):
         self.refresh_skips()
         GLib.timeout_add(500, self._tick)
         GLib.timeout_add_seconds(3, self._tick_drive)
+        if not self.s.linked and not self.s.folders:
+            self.start_welcome()
 
     # ------------------------------------------------------------- building
     def _build_main(self) -> Adw.NavigationPage:
@@ -319,9 +322,11 @@ class Window(Adw.ApplicationWindow):
 
     # ------------------------------------------------------------ refreshing
     def refresh_drive(self):
-        self.drive = drivemod.find(self.s.drive_label)
+        self.drive = drivemod.find_linked(self.s)
+        if self.drive and not self.s.drive_id:
+            drivemod.adopt(self.s, self.drive)      # older setup: give the drive its marker
         running = self.progress is not None
-        self.drive_name.set_label(self.s.drive_label)
+        self.drive_name.set_label(self.s.display_name if self.s.linked else "No backup drive")
         if running:
             self.dot.set_css_classes(["dot", "busy"])
         elif self.drive:
@@ -332,11 +337,13 @@ class Window(Adw.ApplicationWindow):
             d = self.drive
             self.drive_sub.set_label(f"Plugged in · {drivemod.human(d.free)} free of "
                                      f"{drivemod.human(d.total)} · {d.fs_name}")
+        elif not self.s.linked:
+            self.drive_sub.set_label("Choose a USB stick or external disk to keep your backups on")
         else:
             auto = {"backup": "it backs up by itself when you plug it in",
                     "window": "this window opens when you plug it in",
                     "nothing": "plug it in, then press Back up now"}[self.s.on_plug]
-            if not trigger.installed():
+            if not (trigger.installed() and self.s.auto_start):
                 auto = "plug it in, then press Back up now"
             self.drive_sub.set_label(f"Not plugged in — {auto}")
         self.fat_group.set_visible(bool(self.drive and self.drive.is_fat) or not self.drive)
@@ -346,7 +353,12 @@ class Window(Adw.ApplicationWindow):
                                       + run_headline(last))
         else:
             self.last_label.set_label("Never backed up from this app")
-        if not running:
+        if not running and not self.s.linked:
+            self.main_btn.set_label("Choose a drive…")
+            self.main_btn.set_css_classes(["pill", "suggested-action", "big-button"])
+            self.main_btn.set_sensitive(True)
+            self.main_btn.set_tooltip_text("Pick the USB drive to back up to")
+        elif not running:
             self.main_btn.set_label("Back up now")
             self.main_btn.set_css_classes(["pill", "suggested-action", "big-button"])
             ok = bool(self.drive) and any(f.enabled for f in self.s.folders)
@@ -397,7 +409,8 @@ class Window(Adw.ApplicationWindow):
             self.fold_rows.append(self.fold_empty)
         for f in self.s.folders:
             exp = Adw.ExpanderRow(title=GLib.markup_escape_text(f.name))
-            dest = f"{self.s.drive_label}/{f.dest}"
+            dest = "/".join(x for x in (self.s.display_name if self.s.linked else "drive",
+                                        self.s.base, f.dest) if x)
             sub = f"{tilde(f.path)} → {dest}"
             info = per.get(f.name)
             if not Path(f.path).is_dir():
@@ -508,8 +521,8 @@ class Window(Adw.ApplicationWindow):
         if not self.progress:
             self.refresh_drive()
         if had != (self.drive is not None):
-            self.toast(f"{self.s.drive_label} plugged in" if self.drive else
-                       f"{self.s.drive_label} unplugged")
+            self.toast(f"{self.s.display_name} plugged in" if self.drive else
+                       f"{self.s.display_name} unplugged")
         return True
 
     # -------------------------------------------------------------- actions
@@ -525,8 +538,11 @@ class Window(Adw.ApplicationWindow):
             engine.stop_running()
             self.toast("Stopping… files copied so far stay on the drive")
             return
+        if not self.s.linked:
+            self.choose_drive()
+            return
         if not self.drive:
-            self.toast(f"Plug in {self.s.drive_label} first")
+            self.toast(f"Plug in {self.s.display_name} first")
             return
         if not any(f.enabled for f in self.s.folders):
             self.toast("Add a folder to back up first")
@@ -868,6 +884,248 @@ class Window(Adw.ApplicationWindow):
         size.set_label(drivemod.human(it.size) if it.kind != "deleted" else "")
 
 
+    # ---------------------------------------------------------- choosing a drive
+    def choose_drive(self):
+        """Use a different drive (or the first one): pick, link, done."""
+        def chosen(d: drivemod.Drive):
+            old = self.s.drive_id
+            err = drivemod.link(self.s, d)
+            if err:
+                self.toast(f"Couldn't use {d.name}: {err}")
+                return
+            if self.s.auto_start:
+                trigger.install()
+            self.nav.pop_to_tag("main")
+            self.refresh_drive()
+            self.refresh_folders()
+            same = old and old == self.s.drive_id
+            self.toast(f"Backing up to {d.name}" + ("" if same else
+                       " — the first backup copies everything"))
+        self.nav.push(self._drive_page(chosen, "Choose a backup drive", welcome=False))
+
+    def _drive_page(self, on_chosen, title: str, welcome: bool) -> Adw.NavigationPage:
+        tv = Adw.ToolbarView()
+        tv.add_top_bar(Adw.HeaderBar(show_back_button=not welcome))
+        sw, box = self._page()
+        if welcome:
+            theme = Gtk.IconTheme.get_for_display(self.get_display())
+            box.append(Gtk.Image(icon_name=APP_ID if theme.has_icon(APP_ID)
+                                 else "drive-removable-media-symbolic",
+                                 pixel_size=96, margin_top=12))
+            box.append(Gtk.Label(label="Welcome to USB Backup", css_classes=["title-1"]))
+            box.append(Gtk.Label(
+                label="Your folders are copied to a USB drive, and from then on just the "
+                      "changes, by itself whenever you plug it in. Three steps.",
+                wrap=True, justify=Gtk.Justification.CENTER, css_classes=["dim-label"]))
+        group = Adw.PreferencesGroup(
+            title=("1 · " if welcome else "") + "Choose the drive",
+            description="Any USB stick or external disk. Nothing on it is deleted: backups go "
+                        "into their own folder, “USB Backup”.")
+        box.append(group)
+        status = Adw.StatusPage(icon_name="drive-removable-media-symbolic",
+                                title="Plug in a USB drive",
+                                description="It appears here as soon as it's plugged in.")
+        status.set_child(Gtk.Spinner(spinning=True, width_request=24, height_request=24))
+        status.add_css_class("compact")
+        box.append(status)
+        rows: list[Gtk.Widget] = []
+        state = {"sig": None, "busy": False}
+
+        def use(_b, d):
+            if state["busy"]:
+                return
+            state["busy"] = True
+            if d.mount:
+                state["busy"] = False
+                on_chosen(d)
+                return
+            self.toast(f"Opening {d.name}…")
+
+            def work():
+                got, err = drivemod.mount(d)
+                GLib.idle_add(after, got, err)
+
+            def after(got, err):
+                state["busy"] = False
+                if got:
+                    on_chosen(got)
+                else:
+                    self.toast(f"Couldn't open {d.name}: {err}. Open it in Files, then try again")
+            threading.Thread(target=work, daemon=True).start()
+
+        def fill():
+            if state.get("page") is not None and state["page"].get_parent() is None \
+                    and state.get("shown"):
+                return False                    # the page was closed
+            drives = drivemod.list_usb()
+            sig = [(d.device, str(d.mount), d.marker_id, d.free // 10**8) for d in drives]
+            if sig == state["sig"]:
+                return True
+            state["sig"] = sig
+            for r in rows:
+                group.remove(r)
+            rows.clear()
+            status.set_visible(not drives)
+            group.set_visible(bool(drives))
+            for d in drives:
+                bits = [drivemod.human(d.total), d.fs_name]
+                if d.mount:
+                    bits.append(f"{drivemod.human(d.free)} free")
+                else:
+                    bits.append("not opened yet")
+                if d.marker_id and d.marker_id == self.s.drive_id:
+                    bits.append("your backup drive now")
+                elif d.marker_id:
+                    bits.append("already has USB Backup backups")
+                if d.is_fat:
+                    bits.append("files over 4 GB can't go on FAT32")
+                row = Adw.ActionRow(title=GLib.markup_escape_text(d.name),
+                                    subtitle=GLib.markup_escape_text(" · ".join(bits)))
+                row.add_prefix(Gtk.Image(icon_name="drive-removable-media-symbolic",
+                                         pixel_size=32))
+                current = d.marker_id and d.marker_id == self.s.drive_id
+                btn = Gtk.Button(label="Using it" if current else "Use this drive",
+                                 valign=Gtk.Align.CENTER, sensitive=not current,
+                                 css_classes=["pill"] + ([] if current else ["suggested-action"]))
+                btn.connect("clicked", use, d)
+                row.add_suffix(btn)
+                row.set_activatable_widget(btn)
+                group.add(row)
+                rows.append(row)
+            return True
+        fill()
+        GLib.timeout_add_seconds(2, fill)
+        page = Adw.NavigationPage(child=tv, title=title, tag="drive-picker" if not welcome else "welcome")
+        state["page"] = page
+        page.connect("shown", lambda *_: state.__setitem__("shown", True))
+        tv.set_content(sw)
+        return page
+
+    # -------------------------------------------------------------- welcome
+    def start_welcome(self):
+        """First run: drive → folders → ready."""
+        def chosen(d: drivemod.Drive):
+            self._welcome_drive = d
+            self.nav.push(self._welcome_folders())
+        root = self._drive_page(chosen, "Welcome", welcome=True)
+        self.nav.replace([root])
+
+    def _welcome_folders(self) -> Adw.NavigationPage:
+        tv = Adw.ToolbarView()
+        tv.add_top_bar(Adw.HeaderBar())
+        sw, box = self._page()
+        group = Adw.PreferencesGroup(
+            title="2 · Choose what to back up",
+            description="Your usual folders are suggested. You can change this any time on the "
+                        "Folders tab.")
+        box.append(group)
+        picks: dict[str, Adw.SwitchRow] = {}
+        suggestions = [(GLib.UserDirectory.DIRECTORY_DOCUMENTS, True),
+                       (GLib.UserDirectory.DIRECTORY_PICTURES, True),
+                       (GLib.UserDirectory.DIRECTORY_DESKTOP, True),
+                       (GLib.UserDirectory.DIRECTORY_MUSIC, False),
+                       (GLib.UserDirectory.DIRECTORY_VIDEOS, False)]
+        home = str(Path.home())
+        cont = Gtk.Button(label="Continue", halign=Gtk.Align.END,
+                          css_classes=["pill", "suggested-action"])
+
+        def update(*_):
+            cont.set_sensitive(any(r.get_active() for r in picks.values()))
+
+        def add_row(path: str, on: bool):
+            if path in picks or not path or path == home or not Path(path).is_dir():
+                return
+            r = Adw.SwitchRow(title=GLib.markup_escape_text(Path(path).name),
+                              subtitle=GLib.markup_escape_text(tilde(path)), active=on)
+            r.add_prefix(Gtk.Image(icon_name="folder-symbolic"))
+            r.connect("notify::active", update)
+            group.add(r)
+            picks[path] = r
+        for kind, on in suggestions:
+            add_row(GLib.get_user_special_dir(kind) or "", on)
+        for f in self.s.folders:
+            add_row(f.path, True)
+        more = Gtk.Button(halign=Gtk.Align.START, css_classes=["flat"])
+        more.set_child(Adw.ButtonContent(icon_name="list-add-symbolic", label="Add another folder…"))
+
+        def chosen_more(dlg, res):
+            try:
+                files = dlg.select_multiple_folders_finish(res)
+            except GLib.Error:
+                return
+            for i in range(files.get_n_items()):
+                add_row(files.get_item(i).get_path(), True)
+            update()
+        more.connect("clicked", lambda *_: Gtk.FileDialog(
+            title="Add folders to back up", initial_folder=Gio.File.new_for_path(home)
+        ).select_multiple_folders(self, None, chosen_more))
+        box.append(more)
+        box.append(Gtk.Label(
+            label="Things that can be rebuilt (Python environments, node_modules, caches, "
+                  "temp files) are skipped. Change that on the Skipped tab.",
+            wrap=True, xalign=0, css_classes=["dim-label", "caption"]))
+
+        def go(*_):
+            self._welcome_paths = [p for p, r in picks.items() if r.get_active()]
+            self.nav.push(self._welcome_ready())
+        cont.connect("clicked", go)
+        box.append(cont)
+        update()
+        tv.set_content(sw)
+        return Adw.NavigationPage(child=tv, title="What to back up")
+
+    def _welcome_ready(self) -> Adw.NavigationPage:
+        d = self._welcome_drive
+        paths = self._welcome_paths
+        tv = Adw.ToolbarView()
+        tv.add_top_bar(Adw.HeaderBar())
+        sw, box = self._page()
+        group = Adw.PreferencesGroup(title="3 · Ready")
+        names = ", ".join(Path(p).name for p in paths)
+        summary = Adw.ActionRow(
+            title=GLib.markup_escape_text(f"Back up {len(paths)} folder{'s' if len(paths) != 1 else ''} "
+                                          f"to {d.name}"),
+            subtitle=GLib.markup_escape_text(f"{names} → {d.name}/{drivemod.default_base()}"))
+        summary.set_subtitle_lines(3)
+        summary.add_prefix(Gtk.Image(icon_name="drive-removable-media-symbolic"))
+        group.add(summary)
+        auto = Adw.SwitchRow(title="Back up by itself when it's plugged in",
+                             subtitle="Only new and changed files are copied, in the background",
+                             active=True)
+        group.add(auto)
+        box.append(group)
+        btns = Gtk.Box(spacing=12, halign=Gtk.Align.END)
+        later = Gtk.Button(label="Not now", css_classes=["pill"])
+        start = Gtk.Button(label="Start the first backup", css_classes=["pill", "suggested-action"])
+        btns.append(later)
+        btns.append(start)
+        box.append(btns)
+
+        def finish(run_now: bool):
+            for p in paths:
+                self.s.add_folder(p)
+            self.s.auto_start = auto.get_active()
+            err = drivemod.link(self.s, d)
+            if err:
+                self.toast(f"Couldn't use {d.name}: {err}")
+                return
+            if self.s.auto_start:
+                trigger.install()
+            self.s.save()
+            self.nav.replace([self.main_page])
+            self.refresh_drive()
+            self.refresh_folders()
+            self.refresh_history()
+            if run_now:
+                self.backup_or_stop()
+            else:
+                self.toast("All set — plug the drive in any time, or press Back up now")
+        later.connect("clicked", lambda *_: finish(False))
+        start.connect("clicked", lambda *_: finish(True))
+        tv.set_content(sw)
+        return Adw.NavigationPage(child=tv, title="Ready")
+
+
 # ------------------------------------------------------------------ settings
 class Prefs(Adw.PreferencesDialog):
     def __init__(self, win: Window):
@@ -875,22 +1133,42 @@ class Prefs(Adw.PreferencesDialog):
         self.win = win
         s = win.s
         page = Adw.PreferencesPage()
-        g = Adw.PreferencesGroup(title="Drive")
-        self.labels = list(dict.fromkeys([s.drive_label] + drivemod.removable_labels()))
-        self.drive_row = Adw.ComboRow(title="Back up to", subtitle="Drives are recognised by "
-                                      "their name (label), whichever port you use",
-                                      model=Gtk.StringList.new(self.labels))
-        self.drive_row.connect("notify::selected", self._on_drive)
+        g = Adw.PreferencesGroup(title="Backup drive")
+        if s.linked:
+            where = f"in “{s.base}”" if s.base else "at the top level"
+            self.drive_row = Adw.ActionRow(
+                title=GLib.markup_escape_text(s.display_name),
+                subtitle=GLib.markup_escape_text(
+                    f"Backups are kept {where} on it. It's recognised by a small hidden "
+                    "file, so renaming it is fine."))
+            self.drive_row.add_prefix(Gtk.Image(icon_name="drive-removable-media-symbolic"))
+            change = Gtk.Button(label="Change…", valign=Gtk.Align.CENTER,
+                                tooltip_text="Back up to a different drive, e.g. a new one")
+            change.connect("clicked", lambda *_: (self.close(), win.choose_drive()))
+            self.drive_row.add_suffix(change)
+            forget = Gtk.Button(label="Forget", valign=Gtk.Align.CENTER,
+                                css_classes=["destructive-action"],
+                                tooltip_text="Stop backing up to this drive")
+            forget.connect("clicked", lambda *_: self._forget())
+            self.drive_row.add_suffix(forget)
+        else:
+            self.drive_row = Adw.ActionRow(title="No backup drive",
+                                           subtitle="Choose the USB drive to keep your backups on")
+            pick = Gtk.Button(label="Choose…", valign=Gtk.Align.CENTER,
+                              css_classes=["suggested-action"])
+            pick.connect("clicked", lambda *_: (self.close(), win.choose_drive()))
+            self.drive_row.add_suffix(pick)
         g.add(self.drive_row)
         self.auto_row = Adw.SwitchRow(title="Start when the drive is plugged in",
                                       subtitle="Runs in the background, even with this window closed",
-                                      active=trigger.installed())
+                                      active=s.auto_start and trigger.installed(),
+                                      sensitive=s.linked)
         self.auto_row.connect("notify::active", self._on_auto)
         g.add(self.auto_row)
         self.plug_row = Adw.ComboRow(title="When it's plugged in",
                                      model=Gtk.StringList.new(list(config.ON_PLUG.values())),
                                      selected=list(config.ON_PLUG).index(s.on_plug),
-                                     sensitive=trigger.installed())
+                                     sensitive=s.linked and s.auto_start)
         self.plug_row.connect("notify::selected", self._on_plug)
         g.add(self.plug_row)
         self.notify_row = Adw.SwitchRow(title="Notifications",
@@ -926,19 +1204,32 @@ class Prefs(Adw.PreferencesDialog):
         self.win.s.save()
         self.win.refresh_drive()
 
-    def _on_drive(self, row, *_):
-        label = self.labels[row.get_selected()]
-        if label == self.win.s.drive_label:
-            return
-        self._set("drive_label", label)
-        if trigger.installed():
-            trigger.install(label)
-        self.win.refresh_folders()
-        self.win.toast(f"Backing up to {label} from now on")
+    def _forget(self):
+        name = self.win.s.display_name
+        dlg = Adw.AlertDialog(
+            heading=f"Forget {name}?",
+            body="USB Backup stops backing up to it, also when it's plugged in. The backups "
+                 "already on the drive stay there, and your folders and settings stay here. "
+                 "Choosing it again later carries on where it left off.")
+        dlg.add_response("cancel", "Keep it")
+        dlg.add_response("forget", "Forget drive")
+        dlg.set_response_appearance("forget", Adw.ResponseAppearance.DESTRUCTIVE)
+
+        def done(d, res):
+            if d.choose_finish(res) != "forget":
+                return
+            drivemod.unlink(self.win.s)
+            trigger.remove()
+            self.close()
+            self.win.refresh_drive()
+            self.win.refresh_folders()
+            self.win.toast(f"Forgot {name} — its backups stay on it. Choose a drive to start again")
+        dlg.choose(self, None, done)
 
     def _on_auto(self, row, *_):
+        self._set("auto_start", row.get_active())
         if row.get_active():
-            ok = trigger.install(self.win.s.drive_label)
+            ok = trigger.install()
             self.win.toast("Backups start by themselves when the drive is plugged in" if ok
                            else "Couldn't set up the automatic start (systemd)")
         else:
@@ -984,6 +1275,12 @@ class App(Adw.Application):
         self.settings = config.Settings.load()
         if not config.PATH.exists():
             self.settings.save()
+        try:        # watcher from an older version (one drive name only): update it
+            unit = (trigger.UNIT_DIR / f"{trigger.NAME}.path").read_text()
+            if "DirectoryNotEmpty" in unit and self.settings.auto_start:
+                trigger.install()
+        except OSError:
+            pass
         self.win: Window | None = None
         for name, cb, accel in [
             ("backup", lambda *_: self.win.backup_or_stop(), "<Control>b"),
@@ -1023,7 +1320,7 @@ class App(Adw.Application):
         self.win.present()
 
     def _open_drive(self):
-        d = drivemod.find(self.settings.drive_label)
+        d = drivemod.find_linked(self.settings)
         if d:
             Gtk.FileLauncher.new(Gio.File.new_for_path(str(d.mount))).launch(self.win, None, None, None)
 

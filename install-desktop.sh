@@ -51,18 +51,23 @@ DESKTOP
 gtk-update-icon-cache -q -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
 update-desktop-database -q "$APPS" 2>/dev/null || true
 
-# Start on plug-in (systemd --user path unit for the chosen drive).
-LABEL="$(python3 -c 'from usbbackup import config; print(config.Settings.load().drive_label)')"
-
 # Take over from the older usb-sync.sh trigger, if it's there (reversible:
 #   systemctl --user enable --now lexar-backup.path)
-if [ -f "$HOME/.config/systemd/user/lexar-backup.path" ]; then
+if [ -f "$HOME/.config/systemd/user/lexar-backup.path" ] && \
+   systemctl --user is-enabled lexar-backup.path >/dev/null 2>&1; then
     systemctl --user disable lexar-backup.path >/dev/null 2>&1 || true
     echo "Turned off the old lexar-backup.path trigger (USB Backup replaces it)."
 fi
-python3 -c "from usbbackup import trigger; import sys; sys.exit(0 if trigger.install('$LABEL') else 1)" \
-    && echo "Backups start by themselves when “$LABEL” is plugged in." \
+
+# Back up on plug-in: a systemd --user watcher for drives being plugged in.
+DRIVE="$(python3 -c 'from usbbackup import config; s = config.Settings.load(); print(s.display_name if s.linked and s.auto_start else "")')"
+python3 -c "from usbbackup import config, trigger; import sys; s = config.Settings.load(); sys.exit(0 if (not s.auto_start or trigger.install()) else 1)" \
     || echo "Couldn't set up the automatic start; use Back up now (or Settings → Start when plugged in)."
+if [ -n "$DRIVE" ]; then
+    echo "Backups start by themselves when “$DRIVE” is plugged in."
+else
+    echo "Open USB Backup to choose your drive and folders."
+fi
 
 if [ -f /etc/systemd/system/lexar-backup.service ] || [ -f /etc/udev/rules.d/99-lexar-backup.rules ]; then
     cat <<NOTE

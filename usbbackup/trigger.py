@@ -1,12 +1,12 @@
 """Start a backup when the drive is plugged in (a systemd --user path unit).
 
-udisks mounts the drive at /run/media/$USER/<label>; the path unit fires when
-that folder appears, and the service waits until the drive is unplugged
-again before it ends (the path unit is level-triggered, so ending early
-would make it fire over and over).
+A systemd --user path unit watches where the desktop mounts drives
+(/run/media/$USER, /media/$USER). When anything appears there, the service
+checks for the linked drive's hidden file and backs up once per plug-in.
 """
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import threading
@@ -29,33 +29,46 @@ def _systemctl(*args: str) -> bool:
         return False
 
 
-def install(label: str) -> bool:
-    """(Re)write the units for this drive label and switch them on."""
+def _watch_dirs() -> list[str]:
+    user = os.environ.get("USER") or Path.home().name
+    return [f"/run/media/{user}", f"/media/{user}"]
+
+
+def install(label: str | None = None) -> bool:
+    """Switch on "back up when the drive is plugged in".
+
+    One watcher for every drive: when anything is mounted under the usual
+    places, the service checks whether it's the linked drive (by its hidden
+    file) and backs up once per plug-in. Re-running this is harmless.
+    """
     if os.environ.get("USB_BACKUP_HOME"):       # tests never touch systemd
         return True
     UNIT_DIR.mkdir(parents=True, exist_ok=True)
-    user = os.environ.get("USER") or Path.home().name
+    watches = "\n".join(f"PathChanged={d}" for d in _watch_dirs())
     (UNIT_DIR / f"{NAME}.path").write_text(f"""[Unit]
-Description=USB Backup: watch for the “{label}” drive
+Description=USB Backup: notice when a drive is plugged in
 
 [Path]
-DirectoryNotEmpty=/run/media/{user}/{label}
+{watches}
 Unit={NAME}.service
 
 [Install]
 WantedBy=default.target
 """)
     (UNIT_DIR / f"{NAME}.service").write_text(f"""[Unit]
-Description=USB Backup: back up when the “{label}” drive is plugged in
+Description=USB Backup: back up if the linked drive was plugged in
 
 [Service]
-Type=simple
+Type=oneshot
 Nice=10
 IOSchedulingClass=idle
+TimeoutStartSec=infinity
 ExecStart="{LAUNCHER}" --plugged
 """)
     _systemctl("daemon-reload")
-    return _systemctl("enable", "--now", f"{NAME}.path")
+    ok = _systemctl("enable", f"{NAME}.path")
+    _systemctl("restart", f"{NAME}.path")
+    return ok
 
 
 def remove() -> None:
@@ -69,7 +82,7 @@ def installed() -> bool:
     return (UNIT_DIR / f"{NAME}.path").exists()
 
 
-def notify(title: str, body: str, show_action: bool = True) -> None:
+def notify(title: str, body: str, show_action: bool = True) -> threading.Thread:
     """Desktop notification; clicking it opens the window."""
     def go():
         cmd = ["notify-send", "-a", "USB Backup", "-i", APP_ID, title, body]
@@ -81,7 +94,9 @@ def notify(title: str, body: str, show_action: bool = True) -> None:
             return
         if out in ("default", "show"):
             open_window()
-    threading.Thread(target=go, daemon=True).start()
+    t = threading.Thread(target=go, daemon=True)
+    t.start()
+    return t
 
 
 def open_window() -> None:
@@ -121,31 +136,46 @@ def old_script_running() -> bool:
         return False
 
 
+LAST_PLUG = config.STATE_DIR / "last-plug.json"
+
+
 def plugged() -> int:
-    """Called by the service when the drive appears."""
+    """Called when something is mounted or unmounted. Backs up if it's the
+    linked drive and this plug-in hasn't been backed up yet."""
     s = config.Settings.load()
-    for _ in range(30):                      # udisks may still be mounting
-        if drivemod.find(s.drive_label):
+    if not s.linked or not s.auto_start:
+        return 0
+    d = None
+    for _ in range(8):                       # the mount may still be settling
+        d = drivemod.find_linked(s)
+        if d:
             break
-        time.sleep(2)
+        time.sleep(1)
+    if not d:
+        return 0                             # another drive, or an unplug
+    mid = drivemod.mount_id(d.mount)
+    try:
+        last = json.loads(LAST_PLUG.read_text())
+    except (OSError, ValueError):
+        last = {}
+    if mid and last.get("mount") == mid:
+        return 0                             # already handled this plug-in
+    config.STATE_DIR.mkdir(parents=True, exist_ok=True)
+    LAST_PLUG.write_text(json.dumps({"mount": mid, "at": time.time()}))
     waited = 0
-    while old_script_running() and waited < 6 * 3600 and drivemod.find(s.drive_label):
+    while old_script_running() and waited < 6 * 3600 and drivemod.find_linked(s):
         time.sleep(10)
         waited += 10
-    if drivemod.find(s.drive_label):
-        if s.on_plug == "window":
-            open_window()
-        elif s.on_plug == "backup":
-            try:
-                if s.notify:
-                    notify("Backing up to " + s.drive_label,
-                           "Copying new and changed files. You can keep working.", True)
-                run = engine.Runner(s, "backup", "plug").run()
-                if s.notify:
-                    notify(*summary(run))
-            except engine.Busy:
-                pass
-    while drivemod.find(s.drive_label):     # stay "active" until unplugged
-        time.sleep(5)
-    time.sleep(2)                            # let a last notification click through
+    if s.on_plug == "window":
+        open_window()
+    elif s.on_plug == "backup":
+        try:
+            if s.notify:
+                notify("Backing up to " + s.display_name,
+                       "Copying new and changed files. You can keep working.", True)
+            run = engine.Runner(s, "backup", "plug").run()
+            if s.notify:
+                notify(*summary(run)).join(timeout=120)   # a click on it opens the window
+        except engine.Busy:
+            pass
     return 0

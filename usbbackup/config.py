@@ -55,7 +55,12 @@ class Folder:
 
 @dataclass
 class Settings:
-    drive_label: str = "Lexar"
+    drive_id: str = ""              # id in the drive's .usb-backup.json ("" = no drive linked)
+    drive_label: str = ""           # its name when linked (older setups: the only key)
+    drive_name: str = ""            # how to call it in the window
+    drive_uuid: str = ""            # filesystem UUID, a fallback
+    base: str = ""                  # folder on the drive that holds the backups ("" = top level)
+    auto_start: bool = True         # back up when the drive is plugged in
     folders: list[Folder] = field(default_factory=list)
     excludes: list[str] = field(default_factory=lambda: list(DEFAULT_EXCLUDES))
     mode: str = "add"
@@ -69,21 +74,25 @@ class Settings:
             data = json.loads(PATH.read_text())
         except (OSError, json.JSONDecodeError):
             return cls.first_run()
-        s = cls(**{k: v for k, v in data.items() if k in {"drive_label", "excludes", "mode",
-                                                           "on_plug", "notify"}})
+        s = cls(**{k: v for k, v in data.items() if k in {
+            "drive_id", "drive_label", "drive_name", "drive_uuid", "base", "auto_start",
+            "excludes", "mode", "on_plug", "notify"}})
         s.folders = [Folder(**{k: v for k, v in f.items() if k in Folder.__dataclass_fields__})
                      for f in data.get("folders", [])]
         return s
 
     @classmethod
     def first_run(cls) -> "Settings":
-        """Start from the folders the old usb-sync.sh script backed up."""
-        s = cls()
-        for name in ("Arduino", "Code", "Dropbox", "godot", "Papers"):
-            p = HOME / name
-            if p.is_dir():
-                s.add_folder(str(p))
-        return s
+        """A new user: no drive, no folders yet — the welcome screen asks."""
+        return cls()
+
+    @property
+    def linked(self) -> bool:
+        return bool(self.drive_id or self.drive_label)
+
+    @property
+    def display_name(self) -> str:
+        return self.drive_name or self.drive_label or "the backup drive"
 
     def save(self) -> None:
         PATH.parent.mkdir(parents=True, exist_ok=True)

@@ -515,21 +515,21 @@
       </div>
 
       <div class="feature-card">
+        <div class="feature-icon">🔁</div>
+        <h3>Lost the drive? Start a new one</h3>
+        <p>Settings → Change… and pick the new drive: your folders and skip rules stay. Forget a drive to stop backing up to it, and the backups on it stay there.</p>
+      </div>
+
+      <div class="feature-card">
         <div class="feature-icon">💽</div>
         <h3>Made for real USB sticks</h3>
         <p>FAT32 keeps time to 2 seconds, has no permissions, can't hold files over 4 GB or names with : ? * | &lt; &gt; ". USB Backup handles all of it: no needless re-copies, big files listed, odd names copied under a safe name.</p>
       </div>
 
       <div class="feature-card">
-        <div class="feature-icon">🪟</div>
-        <h3>Close the window anytime</h3>
-        <p>Backups run as their own process. Close the window, reopen it later, and it picks up the live progress — or Stop it; what's copied so far stays.</p>
-      </div>
-
-      <div class="feature-card">
         <div class="feature-icon">⌨️</div>
-        <h3>Keyboard and command line</h3>
-        <p>Ctrl+B backs up or stops, Ctrl+P previews, Ctrl+O adds a folder. <code class="c">usb-backup run</code>, <code class="c">preview</code>, <code class="c">verify</code> and <code class="c">stop</code> work from a terminal or a script.</p>
+        <h3>Runs on its own, scriptable too</h3>
+        <p>Close the window anytime: the backup keeps going, and reopening shows its progress. Ctrl+B backs up or stops, Ctrl+P previews, Ctrl+O adds a folder. <code class="c">usb-backup run</code>, <code class="c">preview</code>, <code class="c">verify</code> and <code class="c">stop</code> work from a terminal or a script.</p>
       </div>
 
     </div>
@@ -576,7 +576,7 @@
         <div class="how-num">1</div>
         <div>
           <h3>Plug in</h3>
-          <p>Your desktop mounts the drive. A systemd <em>user</em> path unit notices it by its label — no root, no udev rules.</p>
+          <p>Your desktop mounts the drive. A systemd <em>user</em> path unit notices it and checks for the small hidden file that marks your backup drive — no root, no udev rules.</p>
         </div>
       </div>
       <div class="how-step">
@@ -615,7 +615,7 @@
       <tr><th>Concern</th><th>What it does</th></tr>
       <tr><td>Copying</td><td>rsync, folder by folder · only new and changed files</td></tr>
       <tr><td>Deleted files</td><td>kept on the drive (default) or mirrored, with a safety guard</td></tr>
-      <tr><td>Drive</td><td>found by its label, whichever port · FAT32, exFAT, NTFS, ext4</td></tr>
+      <tr><td>Drive</td><td>any USB stick or disk, recognised by a hidden marker file (rename it freely) · backups in <code>USB Backup/&lt;computer&gt;/</code> · FAT32, exFAT, NTFS, ext4</td></tr>
       <tr><td>FAT32</td><td>2-second timestamps · files over 4 GB listed · : ? * | &lt; &gt; " names copied under a safe name</td></tr>
       <tr><td>Start on plug-in</td><td>systemd --user path unit · no root needed</td></tr>
       <tr><td>History</td><td>one JSON file per backup with every file · rsync logs alongside</td></tr>
@@ -650,7 +650,7 @@
         <div class="step-num">3</div>
         <div>
           <h3>Pick your drive and folders</h3>
-          <p>Open USB Backup, choose the drive in Settings and add folders. Next time you plug it in, it backs up by itself.</p>
+          <p>Open USB Backup. Three steps: choose the drive, choose folders, start the first backup. Next time you plug it in, it backs up by itself.</p>
         </div>
       </div>
     </div>

@@ -29,10 +29,25 @@ A small GNOME app around `rsync`, made for slow FAT32 flash drives.
     `node_modules` and builds, caches, temp files;
   - your own patterns (`*.iso`, `videos/`).
 - **Settings:**
-  - which drive to use, by its label, whichever port it's in;
+  - the backup drive: **Change…** to start on a new drive (lost or full),
+    **Forget** to stop backing up to it (the backups on it stay);
   - what happens on plug-in, and notifications;
   - whether files deleted on this computer are kept on the drive (default) or
     deleted there too (mirror, with a warning).
+
+### Your backup drive
+
+- **First open:** three steps. Choose the drive, choose folders (Documents,
+  Pictures and Desktop are suggested), then start the first backup.
+- **Any USB stick or disk.** Nothing on it is deleted or formatted. Backups go
+  into `USB Backup/<computer name>/` on it, so one drive can hold several
+  computers.
+- **Recognised by a small hidden file** (`.usb-backup.json`), not by its name or
+  port. Renaming the drive is fine. Delete that file to unlink the drive.
+- **Lost or full drive:** Settings → Change… → pick the new one. Your folders
+  and skip rules are kept; the first backup copies everything again.
+- **Forget a drive:** Settings → Forget. Automatic backups stop. Choosing the
+  same drive again carries on where it left off.
 
 ### FAT32 care
 
@@ -67,8 +82,9 @@ cd ~/Code/usb-backup
 The installer:
 
 - **App grid:** adds **USB Backup** to the app grid.
-- **Plug-in start:** adds a `systemd --user` path unit that runs the backup when
-  the drive appears at `/run/media/$USER/<label>`.
+- **Plug-in start:** adds a `systemd --user` path unit that notices drives
+  appearing under `/run/media/$USER`. It backs up once per plug-in, and only
+  when your own backup drive is the one plugged in.
 - **Old trigger:** turns off the old `lexar-backup.path` trigger if it's there.
   It also prints how to remove the older system-wide one, which needs sudo.
   Until you do, USB Backup waits for that script to finish instead of copying at
@@ -106,7 +122,7 @@ Extra rsync options for power users: `USB_BACKUP_RSYNC_ARGS="--bwlimit=20m"`.
 | Settings | `~/.config/usb-backup/settings.json` |
 | History, one file per backup | `~/.local/share/usb-backup/runs/` |
 | rsync output | `~/.local/share/usb-backup/logs/` |
-| On the drive | one folder per backed-up folder (`Lexar/Code`, `Lexar/Papers`, …) |
+| On the drive | `USB Backup/<computer>/` with one folder per backed-up folder, plus the hidden `.usb-backup.json` |
 
 ## Development
 
