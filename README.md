@@ -79,6 +79,9 @@ cd ~/Code/usb-backup
 ./install-desktop.sh --remove   # undo (settings, history and backups stay)
 ```
 
+No drivers, no BIOS/Secure Boot setup, and the install itself needs no
+password: everything runs as your user.
+
 The installer:
 
 - **App grid:** adds **USB Backup** to the app grid.
