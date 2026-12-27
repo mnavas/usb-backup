@@ -80,38 +80,64 @@ def list_usb() -> list[Drive]:
         return fake
     try:
         out = subprocess.run(["lsblk", "-J", "-b", "-o",
-                              "PATH,LABEL,UUID,FSTYPE,SIZE,MOUNTPOINTS,TRAN,HOTPLUG,TYPE,MODEL,VENDOR"],
+                              "PATH,PKNAME,LABEL,UUID,FSTYPE,SIZE,MOUNTPOINTS,TRAN,HOTPLUG,TYPE,MODEL,VENDOR"],
                              capture_output=True, text=True, timeout=5).stdout
         tree = json.loads(out)["blockdevices"]
     except (OSError, subprocess.SubprocessError, ValueError, KeyError):
         return []
+    return _drives_from_lsblk(tree)
+
+
+def _drives_from_lsblk(tree: list[dict]) -> list[Drive]:
+    """Some lsblk versions nest partitions under their disk ("children"),
+    others list them flat with PKNAME pointing at the disk. Handle both."""
+    nodes: list[dict] = []
+
+    def walk(items, parent=None):
+        for n in items:
+            if parent is not None and not n.get("pkname"):
+                n = {**n, "pkname": parent}
+            nodes.append(n)
+            walk(n.get("children") or [], n.get("path"))
+    walk(tree)
+    disks = {n.get("path"): n for n in nodes if n.get("type") == "disk"}
+    for n in nodes:   # pkname may be a bare name ("sda") or a path
+        pk = n.get("pkname")
+        if pk and pk not in disks and ("/dev/" + pk) in disks:
+            n["pkname"] = "/dev/" + pk
+    has_parts = {n.get("pkname") for n in nodes if n.get("type") != "disk"}
     drives: list[Drive] = []
-    for disk in tree:
-        if disk.get("type") != "disk":
-            continue
+    for part in nodes:
+        if part.get("type") == "disk":
+            if part.get("path") in has_parts:
+                continue          # its partitions are listed on their own
+            disk = part           # a stick formatted without partitions
+        else:
+            disk = disks.get(part.get("pkname"))
+            if disk is None:
+                continue
         if disk.get("tran") != "usb" and not disk.get("hotplug"):
             continue
         model = " ".join(x for x in ((disk.get("vendor") or "").strip(),
                                      (disk.get("model") or "").strip()) if x)
-        for part in (disk.get("children") or [disk]):
-            fstype = part.get("fstype") or ""
-            if not fstype or fstype in ("swap", "LVM2_member", "crypto_LUKS"):
-                continue
-            mounts = [m for m in (part.get("mountpoints") or []) if m]
-            mount = Path(mounts[0]) if mounts else None
-            total = int(part.get("size") or 0)
-            free = 0
-            if mount:
-                try:
-                    u = shutil.disk_usage(mount)
-                    total, free = u.total, u.free
-                except OSError:
-                    mount = None
-            d = Drive(part.get("label") or "", mount, fstype, total, free,
-                      device=part.get("path") or "", uuid=part.get("uuid") or "", model=model)
-            if mount:
-                d.marker_id = read_marker(mount).get("id", "")
-            drives.append(d)
+        fstype = part.get("fstype") or ""
+        if not fstype or fstype in ("swap", "LVM2_member", "crypto_LUKS"):
+            continue
+        mounts = [m for m in (part.get("mountpoints") or []) if m]
+        mount = Path(mounts[0]) if mounts else None
+        total = int(part.get("size") or 0)
+        free = 0
+        if mount:
+            try:
+                u = shutil.disk_usage(mount)
+                total, free = u.total, u.free
+            except OSError:
+                mount = None
+        d = Drive(part.get("label") or "", mount, fstype, total, free,
+                  device=part.get("path") or "", uuid=part.get("uuid") or "", model=model)
+        if mount:
+            d.marker_id = read_marker(mount).get("id", "")
+        drives.append(d)
     return drives
 
 

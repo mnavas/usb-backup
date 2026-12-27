@@ -269,3 +269,26 @@ def test_plug_in_backs_up_once_per_plug(monkeypatch):
 def test_new_user_starts_with_nothing():
     s = config.Settings.first_run()
     assert not s.linked and s.folders == []
+
+
+def test_lsblk_flat_and_nested_layouts():
+    """Some lsblk versions list partitions flat (PKNAME -> disk) instead of
+    nesting them under the disk; both must find the USB partition, and an
+    internal disk never counts."""
+    from usbbackup import drive
+    usb = {"path": "/dev/sda", "type": "disk", "tran": "usb", "hotplug": True,
+           "vendor": "Lexar   ", "model": "USB Flash Drive", "fstype": None}
+    part = {"path": "/dev/sda1", "type": "part", "label": "Lexar", "uuid": "3319-31B7",
+            "fstype": "vfat", "size": 10, "mountpoints": [None]}
+    internal = {"path": "/dev/nvme0n1", "type": "disk", "tran": "nvme", "hotplug": False,
+                "children": [{"path": "/dev/nvme0n1p2", "type": "part", "fstype": "ext4",
+                              "size": 5, "mountpoints": ["/"]}]}
+    flat = [dict(usb), {**part, "pkname": "sda"}, internal]
+    nested = [{**usb, "children": [dict(part)]}, internal]
+    bare = [{"path": "/dev/sdc", "type": "disk", "tran": "usb", "hotplug": True,
+             "fstype": "exfat", "label": "Bare", "size": 7, "mountpoints": []}]
+    for tree in (flat, nested):
+        found = drive._drives_from_lsblk(tree)
+        assert [(d.device, d.label, d.model) for d in found] == \
+            [("/dev/sda1", "Lexar", "Lexar USB Flash Drive")]
+    assert [d.device for d in drive._drives_from_lsblk(bare)] == ["/dev/sdc"]
